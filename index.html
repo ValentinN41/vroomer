@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vroomer</title>
+<meta name="claude:search" content="Vroomer, simulateur de son de moteur sport pour téléphone. Un grand compte-tours blanc sur fond rouge, six moteurs synthétisés (V8, V10, V12, flat-six, quatre cylindres turbo), une pédale d'essai et une connexion Bluetooth LE à un boîtier OBD2 ELM327 pour suivre le régime réel de la voiture.">
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--red:#b5121f;--deep:#7d0a14;--ink:#15110f;--paper:#fff;--yel:#ffd21f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--red);color:#fff;font:500 17px/1.45 "Saira Condensed","Roboto Condensed","Arial Narrow",sans-serif;overflow-x:clip}
+main{max-width:520px;margin:auto;padding:14px 16px 32px}
+button,input{font:inherit}
+button{min-height:48px;border:0;border-radius:10px;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<style>
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{margin:0;font-size:32px;line-height:1.05}
+#status{font-size:16px;text-align:right}
+#dial{display:block;width:100%;max-width:430px;margin:8px auto 14px}
+#dial text{font-family:inherit;font-weight:700;text-anchor:middle;fill:var(--ink)}
+</style>
+<header><h1>Vroomer</h1><div id="status" role="status">Mode démo</div></header>
+<svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Compte-tours"></svg>
+
+<style>
+.go{width:100%;background:var(--yel);color:var(--ink);font-weight:700;font-size:21px;min-height:58px}
+#pedal{width:100%;min-height:104px;background:var(--ink);color:#fff;font-size:23px;font-weight:700;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+#pedal.on{background:var(--yel);color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.sec{background:var(--deep);color:#fff;font-weight:700}
+#msg{margin:12px 0 0;padding:12px 14px;background:#fff;color:var(--ink);border-radius:10px}
+h2{font-size:20px;margin:24px 0 10px;line-height:1.1}
+#engines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#engines button{background:var(--deep);color:#fff;padding:8px 12px;text-align:left;line-height:1.2}
+#engines b{display:block;font-size:19px}
+#engines button[aria-pressed=true]{background:#fff;color:var(--ink)}
+</style>
+<button id="start" class="go">Démarrer le moteur</button>
+<button id="pedal" hidden>Maintiens pour accélérer</button>
+<div class="row"><button id="ble" class="sec">Connecter l'OBD2</button><button id="stop" class="sec" disabled>Couper le son</button></div>
+<p id="msg" hidden></p>
+<h2>Moteur</h2>
+<div id="engines"></div>
+
+<style>
+label{display:block;margin:14px 0 0}
+label output{float:right;font-weight:700}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--yel)}
+input[type=checkbox]{width:24px;height:24px;margin:0 10px 0 0;vertical-align:-5px;accent-color:var(--yel)}
+input[type=text]{width:100%;min-height:48px;border:0;border-radius:8px;padding:0 12px;margin-top:6px;background:#fff;color:var(--ink)}
+details{margin-top:18px;border-top:1px solid #ffffff55;padding-top:6px}
+summary{min-height:44px;line-height:44px;font-weight:700;cursor:pointer}
+#log{background:var(--ink);padding:12px;border-radius:8px;font:13px/1.5 monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;margin:0 0 10px}
+</style>
+<h2>Réglages</h2>
+<label>Volume <output id="o-vol"></output><input id="vol" type="range" min="0" max="100"></label>
+<label>Ralenti de ta voiture <output id="o-idle"></output><input id="idle" type="range" min="500" max="1200" step="10"></label>
+<label>Zone rouge de ta voiture <output id="o-red"></output><input id="red" type="range" min="3000" max="9000" step="100"></label>
+<label><input id="pops" type="checkbox">Pétarades au lâcher de gaz</label>
+<details><summary>Diagnostic Bluetooth</summary>
+<label style="margin:0 0 12px">UUID de service (seulement si la connexion échoue)<input id="uuid" type="text" placeholder="ex. fff0" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<pre id="log"></pre><button id="copy" class="sec" style="padding:0 18px">Copier le journal</button></details>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i), clamp=(x,a,b)=>Math.min(b,Math.max(a,x)), sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+/* ---------- Moteurs : [angle d'allumage sur 720°, banc d'échappement] ---------- */
+const even=(n,banks)=>Array.from({length:n},(_,k)=>[k*720/n,banks[k%banks.length]]);
+const ENG=[
+ {id:'v8us',name:'V8 américain',sub:'grave, qui glougloute',idle:750,red:6800,fire:even(8,[0,1,0,0,1,0,1,1]),bank:[1,.5],form:[[95,7],[240,5],[900,2]],lp:3200,drive:3},
+ {id:'v8it',name:'V8 de circuit',sub:'rageur, métallique',idle:950,red:8700,fire:even(8,[0,1]),bank:[1,.82],form:[[180,4],[620,6],[1900,5]],lp:6500,drive:4},
+ {id:'v10',name:'V10',sub:'hurlant',idle:950,red:8800,fire:even(10,[0,1]),bank:[1,.7],form:[[210,4],[760,6],[2300,6]],lp:7500,drive:3.5},
+ {id:'v12',name:'V12',sub:'lisse, chantant',idle:900,red:9000,fire:even(12,[0,1]),bank:[1,.88],form:[[260,4],[950,5],[2700,4]],lp:7500,drive:2.2},
+ {id:'f6',name:'Flat-six',sub:'rauque, puis strident',idle:850,red:9000,fire:even(6,[0,1]),bank:[1,.75],form:[[150,5],[520,6],[1500,5]],lp:6000,drive:3},
+ {id:'l4',name:'4 cylindres turbo',sub:'rallye, sifflement',idle:900,red:7500,fire:even(4,[0]),bank:[1],form:[[120,6],[430,6],[1200,4]],lp:4800,drive:4,turbo:1}
+];
+const REF=3000;
+
+/* ---------- Réglages mémorisés ---------- */
+const S={eng:'v8us',vol:80,idle:800,red:6000,pops:true,uuid:''};
+try{Object.assign(S,JSON.parse(localStorage.getItem('vroomer')||'{}'))}catch{}
+const save=()=>{try{localStorage.setItem('vroomer',JSON.stringify(S))}catch{}};
+let E=ENG.find(e=>e.id===S.eng)||ENG[0];
+
+/* ---------- Audio ---------- */
+let A=null, running=false;
+function loopBuffer(ctx,e,hard){
+  const sr=ctx.sampleRate, cycles=24, cyc=sr*120/REF, L=Math.round(cyc*cycles), buf=ctx.createBuffer(1,L,sr), d=buf.getChannelData(0);
+  const cylAmp=e.fire.map(()=>1+(Math.random()-.5)*.16);
+  const atk=(hard?.00012:.0005)*sr, dec=(hard?.0017:.0026)*sr, n=Math.round(dec*7);
+  for(let c=0;c<cycles;c++) e.fire.forEach(([ang,b],k)=>{
+    const t=(c+ang/720)*cyc+(Math.random()-.5)*cyc*.004, amp=e.bank[b]*cylAmp[k]*(1+(Math.random()-.5)*(hard?.12:.2));
+    for(const [dl,g] of [[0,1],[(.0031+b*.0009)*sr,-.42]]){
+      const s=Math.round(t+dl);
+      for(let i=0;i<n;i++){
+        const v=(1-Math.exp(-i/atk))*Math.exp(-i/dec)*(1+(hard?.45:.15)*(Math.random()*2-1));
+        d[(s+i+L)%L]+=amp*g*v;
+      }
+    }
+  });
+  let m=0,r=0; for(const v of d)m+=v; m/=L; for(const v of d)r+=(v-m)**2; r=.2/Math.sqrt(r/L);
+  for(let i=0;i<L;i++)d[i]=(d[i]-m)*r;
+  return buf;
+}
+function noiseBuffer(ctx,s){const b=ctx.createBuffer(1,ctx.sampleRate*s,ctx.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;return b}
+function curve(k){const c=new Float32Array(1025);for(let i=0;i<1025;i++)c[i]=Math.tanh(k*(i/512-1))/Math.tanh(k);return c}
+function buildAudio(){
+  const ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  const g=v=>{const n=ctx.createGain();n.gain.value=v;return n}, f=(type,fr,q=1)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=fr;n.Q.value=q;return n};
+  A={ctx,soft:g(0),hard:g(0),shape:ctx.createWaveShaper(),bus:g(1),hp:f('highpass',38,.7),forms:[0,1,2].map(()=>f('peaking',500,1.3)),lp:f('lowpass',2000,.6),
+     cut:g(1),comp:ctx.createDynamicsCompressor(),master:g(0),pre:g(.45),lim:ctx.createWaveShaper(),noise:noiseBuffer(ctx,2),air:g(0),airF:f('bandpass',900,.8),tur:g(0),osc:ctx.createOscillator(),src:[]};
+  A.shape.oversample='2x';
+  A.hard.connect(A.shape).connect(A.bus);A.soft.connect(A.bus);
+  const ns=ctx.createBufferSource();ns.buffer=A.noise;ns.loop=true;ns.connect(A.airF).connect(A.air).connect(A.bus);ns.start();
+  let n=A.bus.connect(A.hp);for(const x of A.forms)n=n.connect(x);
+  A.comp.threshold.value=-16;A.comp.ratio.value=5;A.comp.attack.value=.004;A.comp.release.value=.12;
+  n.connect(A.lp).connect(A.cut).connect(A.comp).connect(A.pre).connect(A.lim).connect(A.master).connect(ctx.destination);
+  A.lim.curve=curve(2);A.osc.type='sine';A.osc.connect(A.tur).connect(A.comp);A.osc.start();
+  loadEngine();
+}
+function loadEngine(){
+  if(!A)return; const {ctx}=A,t=ctx.currentTime;
+  for(const s of A.src){s.stop(t+.02)}
+  A.src=[[false,A.soft],[true,A.hard]].map(([h,out])=>{const s=ctx.createBufferSource();s.buffer=loopBuffer(ctx,E,h);s.loop=true;s.connect(out);s.playbackRate.value=Math.max(.1,virt(car)/REF);s.start(t+.02);return s});
+  A.shape.curve=curve(E.drive);
+  E.form.forEach(([fr,db],i)=>{A.forms[i].frequency.value=fr;A.forms[i].gain.value=db});
+}
+function burst(at,dur,gain,type,f0,f1,out){
+  const {ctx}=A,s=ctx.createBufferSource(),fl=ctx.createBiquadFilter(),g=ctx.createGain();
+  s.buffer=A.noise;fl.type=type;fl.Q.value=type==='bandpass'?2:.8;
+  fl.frequency.setValueAtTime(f0,at);fl.frequency.exponentialRampToValueAtTime(f1,at+dur);
+  g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(gain,at+.002);g.gain.exponentialRampToValueAtTime(.001,at+dur);
+  s.connect(fl).connect(g).connect(out);s.start(at,Math.random()*1.5,dur+.05);
+}
+function popsNow(force){
+  const t=A.ctx.currentTime,n=3+Math.floor(Math.random()*6*force);
+  let at=t+.12;for(let i=0;i<n;i++){at+=.04+Math.random()*.16;burst(at,.05+Math.random()*.07,(.7+Math.random()*1.3)*force,'lowpass',2600,220,A.hp)}
+}
+
+/* ---------- Simulation : car = régime voiture, virt = régime du moteur choisi ---------- */
+let car=0,load=0,mode='demo',pedal=false,cutUntil=0,last=performance.now(),hotAt=0,popAt=0;
+let live={rpm:0,slope:0,load:0,at:0,n:0,hz:0};
+function virt(r){
+  if(r<300)return 0;
+  const k=(r-S.idle)/(S.red-S.idle);
+  return k<0?Math.max(400,E.idle*(1+k*2)):Math.min(E.red*1.04,E.idle+k*(E.red-E.idle));
+}
+function tick(){
+  const now=performance.now(),dt=Math.min(.25,(now-last)/1000);last=now;
+  if(mode==='demo'){
+    const span=S.red-S.idle;
+    if(!running)car=Math.max(0,car-span*dt);
+    else if(car<S.idle-5)car+=Math.min(S.idle-car,2200*dt);
+    else if(pedal&&now>cutUntil){car+=span*dt*.75*(1-.45*(car-S.idle)/span);if(car>=S.red){car=S.red;cutUntil=now+70}}
+    else car+=(S.idle-car)*(1-Math.exp(-dt/(pedal?.9:.75)));
+    load+=((pedal?(now<cutUntil?0:1):0)-load)*(1-Math.exp(-dt/.05));
+  }else{
+    const age=(now-live.at)/1000, tgt=age>2.5?0:Math.max(0,live.rpm+live.slope*Math.min(age,.25)*.5);
+    car+=(tgt-car)*(1-Math.exp(-dt/.09));
+    const want=live.slope<-500?0:clamp(Math.max((live.load-.2)*1.15,live.slope/1500),0,1);
+    load+=(want-load)*(1-Math.exp(-dt/.1));
+  }
+  const v=virt(car),k=clamp((v-E.idle)/(E.red-E.idle),0,1);
+  if(load>.55&&k>.35)hotAt=now;
+  if(running&&A&&load<.2&&now-hotAt<700&&now-popAt>1500&&(mode==='live'||!pedal)){
+    popAt=now;hotAt=0;
+    if(S.pops)popsNow(.4+k*.6);
+    if(E.turbo)burst(A.ctx.currentTime,.38,.55,'bandpass',5200,1500,A.comp);
+  }
+  if(A){
+    const t=A.ctx.currentTime,set=(p,x,tc=.03)=>p.setTargetAtTime(x,t,tc),on=running&&v>0?1:0;
+    for(const s of A.src)set(s.playbackRate,Math.max(.1,v/REF),.025);
+    set(A.soft.gain,on*(.75-.45*load));
+    set(A.hard.gain,on*(.12+.75*load+.15*k));
+    set(A.lp.frequency,E.lp*(.28+.42*load+.4*k),.05);
+    set(A.airF.frequency,500+2600*k,.05);set(A.air.gain,on*(.02+.16*load*k),.05);
+    set(A.osc.frequency,3500+6500*k,.12);set(A.tur.gain,E.turbo?on*.035*load*k:0,.15);
+    set(A.cut.gain,mode==='demo'&&now<cutUntil?.15:1,.006);
+    set(A.master.gain,on*(S.vol/100)**1.6*(.65+.35*load),.04);
+  }
+  draw(v);
+}
+
+/* ---------- Compte-tours ---------- */
+const pol=(a,r)=>[200+r*Math.cos(a),200+r*Math.sin(a)], A0=Math.PI*.75, SW=Math.PI*1.5;
+let top=8000;
+function dial(){
+  top=Math.ceil((E.red+400)/1000)*1000;const p=a=>A0+SW*a/top;let s='<circle cx="200" cy="200" r="196" fill="#15110f"/><circle cx="200" cy="200" r="184" fill="#fff"/>';
+  const [x1,y1]=pol(p(E.red),168),[x2,y2]=pol(p(top),168);
+  s+=`<path d="M${x1} ${y1}A168 168 0 0 1 ${x2} ${y2}" fill="none" stroke="#b5121f" stroke-width="16"/>`;
+  for(let r=0;r<=top;r+=250){const big=r%1000===0,[a,b]=pol(p(r),176),[c,d]=pol(p(r),big?150:r%500?166:160);s+=`<path d="M${a} ${b}L${c} ${d}" stroke="#15110f" stroke-width="${big?5:2}"/>`;
+    if(big){const [tx,ty]=pol(p(r),126);s+=`<text x="${tx}" y="${ty+12}" font-size="35">${r/1000}</text>`}}
+  s+='<text x="200" y="146" font-size="16">× 1000 tr/min</text><text id="num" x="200" y="300" font-size="46">0</text><text id="real" x="200" y="326" font-size="17"></text><g id="needle"><path d="M194 226L198 48h4L206 226Z" fill="#b5121f"/></g><circle cx="200" cy="200" r="24" fill="#15110f"/>';
+  $('dial').innerHTML=s;
+}
+function draw(v){
+  $('needle').setAttribute('transform',`rotate(${-135+270*Math.min(v,top)/top} 200 200)`);
+  $('num').textContent=Math.round(v/10)*10;
+  $('real').textContent=mode==='live'?`voiture : ${Math.round(live.rpm)}`:'';
+}
+
+/* ---------- Bluetooth LE / ELM327 (lecture seule, mode 01) ---------- */
+const U16=h=>`0000${h}-0000-1000-8000-00805f9b34fb`;
+const SERVICES=[...['fff0','ffe0','18f0','ae30','ae00','ff00','ffb0','fee0'].map(U16),'e7810a71-73ae-499d-8c15-faa9aef0c3f2','6e400001-b5a3-f393-e0a9-e50e24dcca9e','49535343-fe7d-4ae5-8fa9-9fafd205e455'];
+let dev=null,wch=null,rx='',pend=null,session=0,wake=null;
+const logs=[];
+function log(m){logs.push(new Date().toLocaleTimeString('fr-FR')+' '+m);if(logs.length>120)logs.shift();$('log').textContent=logs.join('\n');$('log').scrollTop=1e6}
+function msg(m){$('msg').textContent=m||'';$('msg').hidden=!m}
+const status=m=>$('status').textContent=m;
+function onData(e){
+  rx+=new TextDecoder().decode(e.target.value);
+  if(rx.includes('>')){const r=rx.replace(/[\0>]/g,'').trim();rx='';if(pend){const p=pend;pend=null;p(r)}}
+}
+async function cmd(c,ms=2000,quiet){
+  rx='';let to;
+  const res=new Promise(r=>{pend=r;to=setTimeout(()=>{if(pend===r)pend=null;r(null)},ms)});
+  const data=new TextEncoder().encode(c+'\r');
+  try{await (wch.properties.writeWithoutResponse?wch.writeValueWithoutResponse(data):wch.writeValueWithResponse(data))}
+  catch(e){clearTimeout(to);pend=null;throw e}
+  const r=await res;clearTimeout(to);
+  if(!quiet)log(c+' → '+(r===null?'(pas de réponse)':r.replace(/\s+/g,' ')));
+  return r;
+}
+async function findPort(server){
+  const list=await server.getPrimaryServices();
+  for(const s of list){
+    let ch;try{ch=await s.getCharacteristics()}catch{continue}
+    log('service '+s.uuid+' : '+ch.map(c=>c.uuid.slice(4,8)).join(', '));
+    const ns=[];
+    for(const c of ch.filter(c=>c.properties.notify||c.properties.indicate)){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);ns.push(c)}catch(e){log('notif refusée '+c.uuid)}}
+    if(ns.length)for(const c of ch.filter(c=>c.properties.write||c.properties.writeWithoutResponse).sort((a,b)=>ns.includes(a)-ns.includes(b))){
+      wch=c;try{const r=await cmd('ATI',2500);if(r!==null){log('port trouvé : '+c.uuid);return}}catch(e){log(e.message)}
+    }
+    for(const c of ns){c.removeEventListener('characteristicvaluechanged',onData);try{await c.stopNotifications()}catch{}}
+  }
+  throw new Error('Boîtier connecté, mais aucun canal ELM327 ne répond.');
+}
+function parse(r){
+  const m=/410C([0-9A-F]{4})(?:04([0-9A-F]{2}))?/.exec((r||'').toUpperCase().replace(/\s/g,''));
+  return m&&{rpm:parseInt(m[1],16)/4,load:m[2]?parseInt(m[2],16)/255:null};
+}
+async function openLink(id){
+  status('Connexion…');
+  const server=await dev.gatt.connect();
+  if(id!==session)return;
+  await findPort(server);
+  await cmd('ATZ',4000);await sleep(300);
+  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT2','ATSP0'])await cmd(c);
+  status('Recherche du calculateur…');
+  const r=await cmd('0100',15000);
+  if(!/41\s*00/.test(r||''))throw new Error("Le boîtier répond, mais pas la voiture. Mets le contact, puis réessaie.");
+  let q=null;for(const c of ['010C041','010C04','010C1','010C']){const p=parse(await cmd(c,2500));if(p&&(p.load!==null||!c.startsWith('010C04'))){q=c;break}}
+  if(!q)throw new Error('La voiture ne donne pas son régime moteur.');
+  log('lecture avec '+q);
+  live={rpm:0,slope:0,load:.3,at:performance.now(),n:0,hz:0};mode='live';pedal=false;ui();msg('');
+  let miss=0,n=0,t0=performance.now();
+  while(id===session){
+    const p=parse(await cmd(q,1200,true)),t=performance.now();
+    if(p){
+      const d=Math.max(.02,(t-live.at)/1000);
+      live.slope=n||live.n?live.slope*.4+.6*(p.rpm-live.rpm)/d:0;live.rpm=p.rpm;if(p.load!==null)live.load=p.load;else live.load=.35;
+      live.at=t;live.n++;n++;miss=0;
+    }else if(++miss>8)throw new Error('Le boîtier ne répond plus.');
+    if(t-t0>1500){status(`OBD2 connecté, ${(n*1000/(t-t0)).toFixed(1)} lectures/s`);n=0;t0=t}
+  }
+}
+async function run(id){
+  let tries=0;
+  while(id===session){
+    const t=performance.now();
+    try{await openLink(id);return}catch(e){
+      if(id!==session)return;
+      log('erreur : '+e.message);try{dev.gatt.disconnect()}catch{}
+      const was=mode==='live';if(performance.now()-t>30000)tries=0;
+      if(was&&tries++<5){status('Reconnexion…');await sleep(1500);continue}
+      disconnect();msg(e.message+' Le détail est dans « Diagnostic Bluetooth ».');return;
+    }
+  }
+}
+function disconnect(){session++;try{dev?.gatt.disconnect()}catch{}mode='demo';status('Mode démo');ui()}
+async function connect(){
+  if(dev&&session%2===1&&$('ble').dataset.on){disconnect();return}
+  if(window.top!==window.self){msg("Ici, dans Claude, le Bluetooth est bloqué : seule la démo fonctionne. Pour la voiture, ouvre ta copie hébergée en https.");return}
+  if(!navigator.bluetooth){msg(window.isSecureContext?"Ce navigateur ne gère pas le Bluetooth web. Utilise Chrome sur Android, ou Bluefy sur iPhone.":"Le Bluetooth web exige une adresse en https.");return}
+  msg('');startSound();
+  const extra=S.uuid.trim().toLowerCase(),opt=[...SERVICES];
+  if(extra)opt.unshift(/^[0-9a-f]{4}$/.test(extra)?U16(extra):extra);
+  try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:opt})}
+  catch(e){log(e.message);if(e.name!=='NotFoundError')msg('Bluetooth : '+e.message);return}
+  log('boîtier : '+(dev.name||'sans nom'));
+  dev.ongattserverdisconnected=()=>{log('déconnecté');if(pend){const p=pend;pend=null;p(null)}};
+  if(session%2===1)session++;
+  const id=++session;ui();run(id);
+}
+
+/* ---------- Interface ---------- */
+async function keepAwake(){try{wake=await navigator.wakeLock?.request('screen')}catch{}}
+function startSound(){if(!A)buildAudio();A.ctx.resume();running=true;keepAwake();ui()}
+function ui(){
+  const linked=session%2===1;
+  $('start').hidden=running;$('pedal').hidden=!running||linked;$('stop').disabled=!running;
+  $('ble').dataset.on=linked?'1':'';$('ble').textContent=linked?"Déconnecter l'OBD2":"Connecter l'OBD2";
+  for(const b of $('engines').children)b.setAttribute('aria-pressed',b.dataset.id===E.id);
+  $('o-vol').textContent=S.vol+' %';$('o-idle').textContent=S.idle+' tr/min';$('o-red').textContent=S.red+' tr/min';
+}
+$('engines').innerHTML=ENG.map(e=>`<button data-id="${e.id}"><b>${e.name}</b>${e.sub}</button>`).join('');
+$('engines').onclick=e=>{const b=e.target.closest('button');if(!b)return;E=ENG.find(x=>x.id===b.dataset.id);S.eng=E.id;save();dial();loadEngine();ui()};
+$('start').onclick=startSound;
+$('stop').onclick=()=>{running=false;pedal=false;wake?.release().catch(()=>{});ui()};
+$('ble').onclick=connect;
+const press=on=>{pedal=on;$('pedal').classList.toggle('on',on)};
+$('pedal').onpointerdown=e=>{try{$('pedal').setPointerCapture(e.pointerId)}catch{}press(true)};
+for(const x of['pointerup','pointercancel','lostpointercapture','blur'])$('pedal').addEventListener(x,()=>press(false));
+$('pedal').onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();press(true)}};$('pedal').onkeyup=()=>press(false);
+$('pedal').oncontextmenu=e=>e.preventDefault();
+for(const i of['vol','idle','red']){$(i).value=S[i];$(i).oninput=()=>{S[i]=+$(i).value;save();ui()}}
+$('pops').checked=S.pops;$('pops').onchange=()=>{S.pops=$('pops').checked;save()};
+$('uuid').value=S.uuid;$('uuid').oninput=()=>{S.uuid=$('uuid').value;save()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(logs.join('\n'));$('copy').textContent='Copié'}catch{$('copy').textContent='Copie refusée'}setTimeout(()=>$('copy').textContent='Copier le journal',1500)};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running){keepAwake();A?.ctx.resume()}});
+dial();ui();log('prêt');setInterval(tick,30);
+}
+</script>
+</body>
+</html>
