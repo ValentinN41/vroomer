@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vroomer</title>
-<meta name="claude:search" content="Vroomer, simulateur de son de moteur sport pour téléphone. Un grand compte-tours blanc sur fond rouge, six moteurs synthétisés (V8, V10, V12, flat-six, quatre cylindres turbo), une pédale d'essai et une connexion Bluetooth LE à un boîtier OBD2 ELM327 pour suivre le régime réel de la voiture.">
+<meta name="claude:search" content="Vroomer, simulateur de son de moteur sport pour téléphone. Un grand compte-tours blanc sur fond rouge, six moteurs synthétisés (V8, V10, V12, flat-six, quatre cylindres turbo), un shift light à LED, une boîte noire de trajets avec courbes et export, une pédale d'essai et une connexion Bluetooth LE à un boîtier OBD2 ELM327 pour suivre le régime réel de la voiture.">
 <link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light;--red:#b5121f;--deep:#7d0a14;--ink:#15110f;--paper:#fff;--yel:#ffd21f}
@@ -28,7 +28,25 @@ h1{margin:0;font-size:32px;line-height:1.05}
 #dial text{font-family:inherit;font-weight:700;text-anchor:middle;fill:var(--ink)}
 </style>
 <header><h1>Vroomer</h1><div id="status" role="status">Mode démo</div></header>
+<style>
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:12px 0;background:var(--deep);border-radius:12px;padding:4px}
+nav button{background:none;color:#fff;font-weight:700;min-height:44px}
+nav button[aria-selected=true]{background:#fff;color:var(--ink)}
+#alert{margin:0 0 12px;padding:12px 14px;background:var(--yel);color:var(--ink);border-radius:10px;font-weight:700}
+#leds{position:sticky;top:8px;z-index:2;display:grid;grid-template-columns:repeat(10,1fr);gap:6px;background:var(--ink);border-radius:12px;padding:10px 12px}
+#leds i{height:22px;border-radius:5px;background:#3b3532}
+#leds i.on{background:var(--c)}
+#leds.go i{background:#fff;animation:fl .36s steps(1) infinite}
+@keyframes fl{50%{background:#ff3b30}}
+#live{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 12px;text-align:center;font-size:15px}
+#live b{display:block;font-size:24px;line-height:1.1}
+</style>
+<nav role="tablist"><button role="tab" data-v="son">Moteur</button><button role="tab" data-v="trips">Trajets</button><button role="tab" data-v="set">Réglages</button></nav>
+<p id="alert" role="alert" hidden></p>
+<section id="v-son">
+<div id="leds" aria-hidden="true"></div>
 <svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Compte-tours"></svg>
+<div id="live" hidden><div><b id="l-spd"></b>km/h</div><div><b id="l-temp"></b>°C moteur</div><div><b id="l-boost"></b>bar turbo</div><div><b id="l-volt"></b>volts</div></div>
 
 <style>
 .go{width:100%;background:var(--yel);color:var(--ink);font-weight:700;font-size:21px;min-height:58px}
@@ -48,7 +66,7 @@ h2{font-size:20px;margin:24px 0 10px;line-height:1.1}
 <div class="row"><button id="ble" class="sec">Connecter l'OBD2</button><button id="stop" class="sec" disabled>Couper le son</button></div>
 <button id="spp" class="sec" style="width:100%;margin-top:10px">Autre méthode : Bluetooth classique</button>
 <p id="msg" hidden></p>
-<h2>Moteur</h2>
+<h2>Son du moteur</h2>
 <div id="engines"></div>
 
 <style>
@@ -61,14 +79,41 @@ details{margin-top:18px;border-top:1px solid #ffffff55;padding-top:6px}
 summary{min-height:44px;line-height:44px;font-weight:700;cursor:pointer}
 #log{background:var(--ink);padding:12px;border-radius:8px;font:13px/1.5 monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;margin:0 0 10px}
 </style>
-<h2>Réglages</h2>
-<label>Volume <output id="o-vol"></output><input id="vol" type="range" min="0" max="100"></label>
+</section>
+
+<section id="v-trips" hidden>
+<style>
+#v-trips p{margin:0 0 12px}
+.trip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;width:100%;background:var(--deep);color:#fff;text-align:left;padding:12px 14px;margin-bottom:8px;line-height:1.25}
+.trip b{font-size:20px}.trip b+b{text-align:right}
+.big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 10px;margin:14px 0 18px;line-height:1.2}
+.big b{display:block;font-size:30px;line-height:1.05}
+#charts{background:#fff;color:var(--ink);border-radius:12px;padding:14px;touch-action:pan-y}
+.ch{display:flex;justify-content:space-between;gap:8px;font-weight:700;line-height:1.2}
+#charts svg{display:block;width:100%;height:84px;margin:4px 0 14px;overflow:visible}
+#charts svg text{font-size:13px;fill:#5d5653}
+#time{display:flex;justify-content:space-between;font-size:14px;color:#5d5653}
+</style>
+<div id="list"></div><div id="detail" hidden></div>
+</section>
+
+<section id="v-set" hidden>
+<h2>Voiture</h2>
 <label>Ralenti de ta voiture <output id="o-idle"></output><input id="idle" type="range" min="500" max="1200" step="10"></label>
 <label>Zone rouge de ta voiture <output id="o-red"></output><input id="red" type="range" min="3000" max="9000" step="100"></label>
-<label><input id="pops" type="checkbox">Pétarades au lâcher de gaz</label>
+<h2>Shift light</h2>
+<label style="margin:0"><input id="shiftOn" type="checkbox">Afficher la barre de LED</label>
+<label>Passer le rapport à <output id="o-shift"></output><input id="shift" type="range" min="1500" max="7000" step="100"></label>
+<label style="margin:0"><input id="beep" type="checkbox">Bip au moment de passer le rapport</label>
+<h2>Son</h2>
+<label style="margin:0">Volume <output id="o-vol"></output><input id="vol" type="range" min="0" max="100"></label>
+<label style="margin:0"><input id="pops" type="checkbox">Pétarades au lâcher de gaz</label>
+<h2>Boîte noire</h2>
+<label style="margin:0"><input id="rec" type="checkbox">Enregistrer mes trajets automatiquement</label>
 <details><summary>Diagnostic Bluetooth</summary>
 <label style="margin:0 0 12px">UUID de service (seulement si la connexion échoue)<input id="uuid" type="text" placeholder="ex. fff0" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <pre id="log"></pre><button id="copy" class="sec" style="padding:0 18px">Copier le journal</button></details>
+</section>
 </main>
 <script>
 {
@@ -87,8 +132,9 @@ const ENG=[
 const REF=3000;
 
 /* ---------- Réglages mémorisés ---------- */
-const S={eng:'v8us',vol:80,idle:800,red:6000,pops:true,uuid:''};
-try{Object.assign(S,JSON.parse(localStorage.getItem('vroomer')||'{}'))}catch{}
+const S={eng:'v8us',vol:80,idle:800,red:4500,pops:true,uuid:'',shift:2500,shiftOn:true,beep:false,rec:true};
+try{Object.assign(S,JSON.parse(localStorage.getItem('vroomer')||'{}'));if(!('v3' in S)&&S.red===6000)S.red=4500}catch{}
+S.v3=1;
 const save=()=>{try{localStorage.setItem('vroomer',JSON.stringify(S))}catch{}};
 let E=ENG.find(e=>e.id===S.eng)||ENG[0];
 
@@ -149,7 +195,7 @@ function popsNow(force){
 
 /* ---------- Simulation : car = régime voiture, virt = régime du moteur choisi ---------- */
 let car=0,load=0,mode='demo',pedal=false,cutUntil=0,last=performance.now(),hotAt=0,popAt=0;
-let live={rpm:0,slope:0,load:0,at:0,n:0,hz:0};
+let live={rpm:0,slope:0,load:0,at:0,n:0,hz:0,x:{}};
 function virt(r){
   if(r<300)return 0;
   const k=(r-S.idle)/(S.red-S.idle);
@@ -188,7 +234,7 @@ function tick(){
     set(A.cut.gain,mode==='demo'&&now<cutUntil?.15:1,.006);
     set(A.master.gain,on*(S.vol/100)**1.6*(.65+.35*load),.04);
   }
-  draw(v);
+  draw(v);shiftLight();
 }
 
 /* ---------- Compte-tours ---------- */
@@ -207,6 +253,18 @@ function draw(v){
   $('needle').setAttribute('transform',`rotate(${-135+270*Math.min(v,top)/top} 200 200)`);
   $('num').textContent=Math.round(v/10)*10;
   $('real').textContent=mode==='live'?`voiture : ${Math.round(live.rpm)}`:'';
+}
+
+/* ---------- Shift light : suit le régime réel de la voiture ---------- */
+$('leds').innerHTML=Array.from({length:10},(_,k)=>`<i style="--c:${k<4?'#2fd06b':k<7?'#ffd21f':'#ff3b30'}"></i>`).join('');
+let armed=true;
+function shiftLight(){
+  if(!S.shiftOn)return;
+  const over=car>=S.shift;
+  $('leds').classList.toggle('go',over);
+  [...$('leds').children].forEach((l,k)=>l.classList.toggle('on',car>=S.shift*(.6+.04*k)));
+  if(over&&armed){armed=false;if(S.beep&&A){const t=A.ctx.currentTime,o=A.ctx.createOscillator(),g=A.ctx.createGain();o.frequency.value=1500;g.gain.setValueAtTime(.35,t);g.gain.setTargetAtTime(0,t+.1,.02);o.connect(g).connect(A.ctx.destination);o.start(t);o.stop(t+.25)}}
+  else if(car<S.shift*.92)armed=true;
 }
 
 /* ---------- Bluetooth LE / ELM327 (lecture seule, mode 01) ---------- */
@@ -287,7 +345,22 @@ async function openLink(id){
   let q=null;for(const c of ['010C041','010C04','010C1','010C']){const p=parse(await cmd(c,2500));if(p&&(p.load!==null||!c.startsWith('010C04'))){q=c;break}}
   if(!q)throw new Error('La voiture ne donne pas son régime moteur.');
   log('lecture avec '+q);
-  live={rpm:0,slope:0,load:.3,at:performance.now(),n:0,hz:0};mode='live';pedal=false;ui();msg('');
+  /* capteurs annexes : seulement ceux que la voiture déclare */
+  const hex=t=>(t||'').toUpperCase().replace(/\s/g,''),sfx=q.length%2?'1':'';
+  let bits=0;for(const m of hex(r).matchAll(/4100([0-9A-F]{8})/g))bits|=parseInt(m[1],16);
+  const has=p=>!!(bits>>>(32-p)&1),fails={};
+  const AUX={spd:['0D',v=>v],temp:['05',v=>v-40],boost:['0B',v=>(v-100)/100]};
+  let slow=[has(5)&&'temp',has(11)&&'boost','volt'].filter(Boolean),fast=has(13);
+  log('capteurs : '+[fast&&'vitesse',...slow].filter(Boolean).join(', '));
+  const aux=async k=>{
+    let v=null;
+    if(k==='volt'){const m=/(\d+\.\d+)\s*V?/i.exec(await cmd('ATRV',800,true)||'');if(m)v=+m[1]}
+    else{const [pid,f]=AUX[k],m=new RegExp('41'+pid+'([0-9A-F]{2})').exec(hex(await cmd('01'+pid+sfx,1000,true)));if(m)v=f(parseInt(m[1],16))}
+    if(v===null){fails[k]=(fails[k]||0)+1;if(fails[k]>4){if(k==='spd')fast=false;else slow=slow.filter(x=>x!==k);live.x[k]=null;log('capteur abandonné : '+k)}}
+    else{fails[k]=0;live.x[k]=v}
+  };
+  let turn=0;
+  live={rpm:0,slope:0,load:.3,at:performance.now(),n:0,hz:0,x:{}};mode='live';pedal=false;ui();msg('');
   let miss=0,n=0,t0=performance.now();
   while(id===session){
     const p=parse(await cmd(q,1200,true)),t=performance.now();
@@ -296,7 +369,11 @@ async function openLink(id){
       live.slope=n||live.n?live.slope*.4+.6*(p.rpm-live.rpm)/d:0;live.rpm=p.rpm;if(p.load!==null)live.load=p.load;else live.load=.35;
       live.at=t;live.n++;n++;miss=0;
     }else if(++miss>8)throw new Error('Le boîtier ne répond plus.');
-    if(t-t0>1500){status(`OBD2 connecté, ${(n*1000/(t-t0)).toFixed(1)} lectures/s`);n=0;t0=t}
+    if(t-t0>1500){status(`OBD2 connecté, ${(n*1000/(t-t0)).toFixed(1)} lectures/s`);n=0;t0=t;showLive()}
+    if(id!==session)return;
+    turn++;
+    if(turn%12===6&&slow.length)await aux(slow[(turn/12|0)%slow.length]);
+    else if(turn%4===0&&fast)await aux('spd');
   }
 }
 async function run(id){
@@ -312,8 +389,8 @@ async function run(id){
     }
   }
 }
-function disconnect(){session++;link?.close().catch(()=>{});mode='demo';status('Mode démo');ui()}
-function begin(l){link=l;if(session%2===1)session++;const id=++session;ui();run(id)}
+function disconnect(){session++;link?.close().catch(()=>{});mode='demo';status('Mode démo');keepTrip();$('alert').hidden=true;ui()}
+function begin(l){link=l;if(session%2===1)session++;const id=++session;keepAwake();ui();run(id)}
 const framed=()=>window.top!==window.self&&(msg("Ici, dans Claude, le Bluetooth est bloqué : seule la démo fonctionne. Pour la voiture, ouvre ta copie hébergée en https."),true);
 async function connect(){
   if(session%2===1){disconnect();return}
@@ -335,6 +412,109 @@ async function connectSpp(){
   log('Bluetooth classique choisi');begin(sppLink(port));
 }
 
+/* ---------- Boîte noire : une ligne par seconde, gardée dans ce navigateur ---------- */
+/* ligne = [secondes, régime, km/h, charge %, °C, bar turbo, volts] */
+const fr=(x,d=0)=>x==null?'–':x.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const dur=s=>s<60?Math.round(s)+' s':s<3600?Math.round(s/60)+' min':Math.floor(s/3600)+' h '+String(Math.floor(s%3600/60)).padStart(2,'0');
+const KEEP=100,GAP=180000;
+const DB=new Promise(ok=>{try{const q=indexedDB.open('vroomer',1);q.onupgradeneeded=()=>q.result.createObjectStore('trips',{keyPath:'id'});q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)}catch{ok(null)}});
+const store=async(m,f)=>{const db=await DB;if(!db)return null;return new Promise(ok=>{try{const q=f(db.transaction('trips',m).objectStore('trips'));q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)}catch{ok(null)}})};
+const allTrips=async()=>((await store('readonly',s=>s.getAll()))||[]).sort((a,b)=>b.id-a.id);
+let trip=null,seeking=false,showing=null;
+function sums(rows){
+  let km=0,vmax=null,rmax=0,tmax=null,brake=0,push=0,lb=-9,lp=-9,p=null;
+  for(const w of rows){
+    const[t,r,v,,c]=w;rmax=Math.max(rmax,r);if(c!=null)tmax=Math.max(tmax??c,c);
+    if(v!=null){vmax=Math.max(vmax??0,v);
+      if(p){const d=t-p[0];if(d>0&&d<=5){km+=(v+p[2])/2*d/3600;const a=(v-p[2])/d;if(a<=-11){if(t-lb>4)brake++;lb=t}if(a>=9){if(t-lp>4)push++;lp=t}}}
+      p=w}
+  }
+  return{sec:rows.length?rows.at(-1)[0]:0,km:p?km:null,vmax,rmax,tmax,brake:p?brake:null,push:p?push:null};
+}
+async function keepTrip(){
+  if(!trip||trip.rows.length<10)return;
+  trip.sum=sums(trip.rows);await store('readwrite',s=>s.put(trip));
+}
+async function sample(){
+  const now=Date.now();
+  if(trip&&now-trip.end>GAP){await keepTrip();trip=null;renderList();prune()}
+  if(mode!=='live'||!S.rec||live.rpm<300||performance.now()-live.at>2500||seeking)return;
+  if(!trip){seeking=true;const l=(await allTrips())[0];trip=l&&now-l.end<GAP?l:{id:now,end:now,rows:[]};seeking=false;navigator.storage?.persist?.().catch(()=>{});renderList()}
+  const x=live.x,o=v=>v==null?null:Math.round(v*100)/100;
+  trip.end=now;trip.rows.push([Math.round((now-trip.id)/1000),Math.round(live.rpm),o(x.spd),Math.round(live.load*100),o(x.temp),o(x.boost),o(x.volt)]);
+  if(trip.rows.length%10===0){keepTrip();if(!$('v-trips').hidden)renderList()}
+}
+async function prune(){for(const t of (await allTrips()).slice(KEEP))await store('readwrite',s=>s.delete(t.id))}
+function showLive(){
+  const x=live.x;$('l-spd').textContent=fr(x.spd);$('l-temp').textContent=fr(x.temp);$('l-boost').textContent=x.boost==null?'–':fr(Math.max(0,x.boost),1);$('l-volt').textContent=fr(x.volt,1);
+  const hot=x.temp>=110;$('alert').hidden=!hot;if(hot)$('alert').textContent=`Moteur à ${x.temp} °C : trop chaud. Arrête-toi dès que tu peux le faire en sécurité et coupe le moteur.`;
+}
+const when=id=>new Date(id).toLocaleString('fr-FR',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+async function renderList(){
+  const l=await allTrips(),on=trip&&mode==='live';
+  $('list').innerHTML=`<p>${on?'Enregistrement en cours. ':''}${l.length?`Les ${KEEP} derniers trajets sont gardés sur ce téléphone.`:"Aucun trajet pour l'instant. L'enregistrement démarre tout seul quand l'OBD2 est connecté et que le moteur tourne."}</p>`
+    +l.map(t=>`<button class="trip" data-id="${t.id}"><b>${when(t.id)}</b><b>${t.sum.km==null?dur(t.sum.sec):fr(t.sum.km,1)+' km'}</b><span>${dur(t.sum.sec)}</span><span>${t.sum.vmax==null?'':'max '+fr(t.sum.vmax)+' km/h'}</span></button>`).join('')
+    +(l.length?'':'<button class="sec" id="ex" style="width:100%">Voir un trajet d\'exemple</button>');
+}
+function example(){
+  const rows=[],gear=[0,118,64,42,31,25],goal=[[0,8],[50,55],[0,10],[50,40],[90,120],[50,30],[110,100],[70,25],[30,20],[0,6]];
+  let v=0,t=0,g=1,temp=22,p=0;
+  for(const[to,s]of goal)for(let i=0;i<s;i++,t++){
+    const d=to<v-25&&to===30?-13:clamp(to-v,-6,v<40?6:3);v=Math.max(0,v+d+(v>5?Math.random()-.5:0));
+    while(g<5&&v*gear[g]>2600)g++;while(g>1&&v*gear[g]<1250)g--;
+    temp+=(89-temp)/110;p=d>1?70:v>5?28:18;
+    rows.push([t,Math.round(Math.max(800+Math.random()*20,v*gear[g])),Math.round(v),p,Math.round(temp),Math.round(Math.max(0,p-25)*2.2)/100,14.1]);
+  }
+  return{id:Date.now()-t*1000,end:Date.now(),rows,sum:sums(rows),fake:true};
+}
+const CH=[['Vitesse',2,'km/h',0,50],['Régime',1,'tr/min',0,1000],['Température moteur',4,'°C',0,40],['Pression turbo',5,'bar',1,.5]];
+function detail(t){
+  showing=t;const s=t.sum;$('list').hidden=true;$('detail').hidden=false;
+  const big=[[fr(s.km,1),'km'],[dur(s.sec),'durée'],[fr(s.vmax),'km/h max'],[fr(s.rmax),'tr/min max'],[fr(s.brake),'freinages forts'],[fr(s.push),'accélérations fortes']];
+  $('detail').innerHTML=`<button class="sec" id="back" style="padding:0 18px">Tous les trajets</button><h2>${t.fake?"Trajet d'exemple, données inventées":when(t.id)}</h2>
+   <div class="big">${big.map(([a,b])=>`<div><b>${a}</b>${b}</div>`).join('')}</div>
+   <div id="charts">${CH.map((c,i)=>t.rows.some(r=>r[c[1]]!=null)?`<div class="ch"><span>${c[0]}</span><span id="rd${i}"></span></div><svg id="ch${i}" role="img" aria-label="${c[0]} pendant le trajet"></svg>`:'').join('')}<div id="time"><span>0 min</span><span id="at">Glisse le doigt sur les courbes</span><span>${dur(s.sec)}</span></div></div>
+   <div class="row"><button class="sec" id="csv">Exporter en CSV</button>${t.fake?'':'<button class="sec" id="del">Supprimer</button>'}</div><p id="dm" role="status" style="margin-top:12px"></p>`;
+  plot();scrollTo(0,0);
+}
+function plot(){
+  const t=showing;if(!t||!$('charts'))return;
+  const T=Math.max(1,t.sum.sec),step=Math.max(1,Math.ceil(t.rows.length/600));
+  CH.forEach(([,k,u,d,grid],i)=>{
+    const el=$('ch'+i);if(!el)return;const W=el.clientWidth,H=84,vals=t.rows.map(r=>r[k]).filter(v=>v!=null),mx=vals.reduce((a,b)=>Math.max(a,b),0),hi=Math.max(grid,Math.ceil(mx/grid)*grid),y=v=>H-1-(H-14)*Math.max(0,v)/hi;
+    let p='',last=null;
+    for(let j=0;j<t.rows.length;j+=step){let b=null;for(const r of t.rows.slice(j,j+step))if(r[k]!=null&&(!b||r[k]>b[k]))b=r;if(!b)continue;p+=(last===null||b[0]-last>step+6?'M':'L')+(b[0]/T*W).toFixed(1)+' '+y(b[k]).toFixed(1);last=b[0]}
+    el.innerHTML=`<path d="M0 ${H-1}H${W}M0 ${y(hi)}H${W}" stroke="#ded9d6"/><text x="0" y="${y(hi)-3}">${fr(hi,d)}</text><path d="${p}" fill="none" stroke="#b5121f" stroke-width="2" stroke-linejoin="round"/><path class="cur" stroke="#15110f"/>`;
+    $('rd'+i).textContent=`max ${fr(mx,d)} ${u}`;
+  });
+}
+function scrub(e){
+  const t=showing,el=document.querySelector('#charts svg');if(!t||!el)return;
+  const b=el.getBoundingClientRect(),q=clamp((e.clientX-b.left)/b.width,0,1)*t.sum.sec,r=t.rows.reduce((a,c)=>Math.abs(c[0]-q)<Math.abs(a[0]-q)?c:a);
+  CH.forEach(([,k,u,d],i)=>{const g=$('ch'+i);if(!g)return;const x=r[0]/Math.max(1,t.sum.sec)*b.width;g.querySelector('.cur').setAttribute('d',`M${x} 6V84`);$('rd'+i).textContent=fr(r[k],d)+' '+u});
+  $('at').textContent=`à ${Math.floor(r[0]/60)} min ${String(r[0]%60).padStart(2,'0')} s`;
+}
+function csv(t){
+  const n=v=>v==null?'':String(v).replace('.',','),p=x=>String(x).padStart(2,'0');
+  return '\ufeffheure;secondes;regime_tr_min;vitesse_km_h;charge_pct;temperature_C;turbo_bar;batterie_V\r\n'+t.rows.map(r=>[new Date(t.id+r[0]*1000).toLocaleTimeString('fr-FR'),...r.map(n)].join(';')).join('\r\n');
+}
+$('list').onclick=async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='ex')return detail(example());const t=(await allTrips()).find(x=>x.id===+b.dataset.id);if(t)detail(t)};
+$('detail').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;const close=()=>{showing=null;$('detail').hidden=true;$('list').hidden=false;renderList()};
+  if(b.id==='back')close();
+  if(b.id==='csv'){
+    if(window.top!==window.self){$('dm').textContent="L'export marche seulement sur ta copie en ligne.";return}
+    const d=new Date(showing.id),p=x=>String(x).padStart(2,'0'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv(showing)],{type:'text/csv'}));a.download=`trajet-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}-${p(d.getHours())}h${p(d.getMinutes())}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  }
+  if(b.id==='del'){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Confirmer la suppression';return}
+    if(trip?.id===showing.id)trip=null;await store('readwrite',s=>s.delete(showing.id));close()}
+};
+for(const x of['pointerdown','pointermove'])$('detail').addEventListener(x,e=>{if(e.target.closest('#charts'))scrub(e)});
+const rz=new ResizeObserver(()=>plot());rz.observe($('detail'));
+setInterval(sample,1000);
+function view(v){for(const b of document.querySelectorAll('nav button')){const on=b.dataset.v===v;b.setAttribute('aria-selected',on);$('v-'+b.dataset.v).hidden=!on}if(v==='trips'){if(showing)plot();else renderList()}scrollTo(0,0)}
+document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(b)view(b.dataset.v)};
+
 /* ---------- Interface ---------- */
 async function keepAwake(){try{wake=await navigator.wakeLock?.request('screen')}catch{}}
 function startSound(){if(!A)buildAudio();A.ctx.resume();running=true;keepAwake();ui()}
@@ -343,24 +523,25 @@ function ui(){
   $('start').hidden=running;$('pedal').hidden=!running||linked;$('stop').disabled=!running;
   $('spp').hidden=linked;$('ble').textContent=linked?"Déconnecter l'OBD2":"Connecter l'OBD2";
   for(const b of $('engines').children)b.setAttribute('aria-pressed',b.dataset.id===E.id);
+  $('leds').hidden=!S.shiftOn;$('live').hidden=mode!=='live';$('o-shift').textContent=S.shift+' tr/min';
   $('o-vol').textContent=S.vol+' %';$('o-idle').textContent=S.idle+' tr/min';$('o-red').textContent=S.red+' tr/min';
 }
 $('engines').innerHTML=ENG.map(e=>`<button data-id="${e.id}"><b>${e.name}</b>${e.sub}</button>`).join('');
 $('engines').onclick=e=>{const b=e.target.closest('button');if(!b)return;E=ENG.find(x=>x.id===b.dataset.id);S.eng=E.id;save();dial();loadEngine();ui()};
 $('start').onclick=startSound;
-$('stop').onclick=()=>{running=false;pedal=false;wake?.release().catch(()=>{});ui()};
+$('stop').onclick=()=>{running=false;pedal=false;if(session%2===0)wake?.release().catch(()=>{});ui()};
 $('ble').onclick=connect;$('spp').onclick=connectSpp;
 const press=on=>{pedal=on;$('pedal').classList.toggle('on',on)};
 $('pedal').onpointerdown=e=>{try{$('pedal').setPointerCapture(e.pointerId)}catch{}press(true)};
 for(const x of['pointerup','pointercancel','lostpointercapture','blur'])$('pedal').addEventListener(x,()=>press(false));
 $('pedal').onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();press(true)}};$('pedal').onkeyup=()=>press(false);
 $('pedal').oncontextmenu=e=>e.preventDefault();
-for(const i of['vol','idle','red']){$(i).value=S[i];$(i).oninput=()=>{S[i]=+$(i).value;save();ui()}}
-$('pops').checked=S.pops;$('pops').onchange=()=>{S.pops=$('pops').checked;save()};
+for(const i of['vol','idle','red','shift']){$(i).value=S[i];$(i).oninput=()=>{S[i]=+$(i).value;save();ui()}}
+for(const i of['pops','shiftOn','beep','rec']){$(i).checked=S[i];$(i).onchange=()=>{S[i]=$(i).checked;save();ui()}}
 $('uuid').value=S.uuid;$('uuid').oninput=()=>{S.uuid=$('uuid').value;save()};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(logs.join('\n'));$('copy').textContent='Copié'}catch{$('copy').textContent='Copie refusée'}setTimeout(()=>$('copy').textContent='Copier le journal',1500)};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running){keepAwake();A?.ctx.resume()}});
-dial();ui();log('prêt, version 2');setInterval(tick,30);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)keepTrip();else if(running||session%2===1){keepAwake();A?.ctx.resume()}});
+dial();ui();view('son');log('prêt, version 3');setInterval(tick,30);
 }
 </script>
 </body>
