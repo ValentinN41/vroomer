@@ -46,6 +46,7 @@ h2{font-size:20px;margin:24px 0 10px;line-height:1.1}
 <button id="start" class="go">Démarrer le moteur</button>
 <button id="pedal" hidden>Maintiens pour accélérer</button>
 <div class="row"><button id="ble" class="sec">Connecter l'OBD2</button><button id="stop" class="sec" disabled>Couper le son</button></div>
+<button id="spp" class="sec" style="width:100%;margin-top:10px">Autre méthode : Bluetooth classique</button>
 <p id="msg" hidden></p>
 <h2>Moteur</h2>
 <div id="engines"></div>
@@ -211,38 +212,65 @@ function draw(v){
 /* ---------- Bluetooth LE / ELM327 (lecture seule, mode 01) ---------- */
 const U16=h=>`0000${h}-0000-1000-8000-00805f9b34fb`;
 const SERVICES=[...['fff0','ffe0','18f0','ae30','ae00','ff00','ffb0','fee0'].map(U16),'e7810a71-73ae-499d-8c15-faa9aef0c3f2','6e400001-b5a3-f393-e0a9-e50e24dcca9e','49535343-fe7d-4ae5-8fa9-9fafd205e455'];
-let dev=null,wch=null,rx='',pend=null,session=0,wake=null;
+let link=null,rx='',pend=null,session=0,wake=null;
 const logs=[];
 function log(m){logs.push(new Date().toLocaleTimeString('fr-FR')+' '+m);if(logs.length>120)logs.shift();$('log').textContent=logs.join('\n');$('log').scrollTop=1e6}
 function msg(m){$('msg').textContent=m||'';$('msg').hidden=!m}
 const status=m=>$('status').textContent=m;
-function onData(e){
-  rx+=new TextDecoder().decode(e.target.value);
-  if(rx.includes('>')){const r=rx.replace(/[\0>]/g,'').trim();rx='';if(pend){const p=pend;pend=null;p(r)}}
-}
-async function cmd(c,ms=2000,quiet){
+const clean=t=>t.replace(/[\0>]/g,'').trim();
+const settle=r=>{if(pend){const p=pend;pend=null;p(r)}};
+function feed(t){rx+=t;if(rx.includes('>')){const r=clean(rx);rx='';settle(r)}}
+const onData=e=>feed(new TextDecoder('latin1').decode(e.target.value));
+/* Rend la réponse, même sans le « > » final si le boîtier a envoyé quelque chose ; null si silence. */
+async function cmd(c,ms=2000,quiet,end='\r'){
   rx='';let to;
-  const res=new Promise(r=>{pend=r;to=setTimeout(()=>{if(pend===r)pend=null;r(null)},ms)});
-  const data=new TextEncoder().encode(c+'\r');
-  try{await (wch.properties.writeWithoutResponse?wch.writeValueWithoutResponse(data):wch.writeValueWithResponse(data))}
-  catch(e){clearTimeout(to);pend=null;throw e}
+  const res=new Promise(r=>{pend=r;to=setTimeout(()=>{if(pend===r){pend=null;const t=clean(rx);r(t||null)}},ms)});
+  try{await link.send(new TextEncoder().encode(c+end))}catch(e){clearTimeout(to);pend=null;throw e}
   const r=await res;clearTimeout(to);
-  if(!quiet)log(c+' → '+(r===null?'(pas de réponse)':r.replace(/\s+/g,' ')));
+  if(!quiet)log(c+' → '+(r===null?'(pas de réponse)':r.replace(/\s+/g,' ').replace(/[^\x20-\x7e]/g,x=>'\\x'+x.charCodeAt(0).toString(16))));
   return r;
 }
+const isElm=r=>r!==null&&(r===''||/ELM|OBD|OK|\?|AT[ZI]|v\d/i.test(r));
+async function probe(){
+  for(const [c,ms,end] of [['ATZ',3500],['ATI',2500],['ATI',2500,'\r\n']]){try{if(isElm(await cmd(c,ms,false,end)))return true}catch(e){log('écriture refusée : '+e.message);return false}}
+  return false;
+}
 async function findPort(server){
-  const list=await server.getPrimaryServices();
-  for(const s of list){
+  for(const s of await server.getPrimaryServices()){
     let ch;try{ch=await s.getCharacteristics()}catch{continue}
-    log('service '+s.uuid+' : '+ch.map(c=>c.uuid.slice(4,8)).join(', '));
+    log('service '+s.uuid.slice(4,8)+' : '+ch.map(c=>c.uuid.slice(4,8)+'('+['notify','indicate','write','writeWithoutResponse'].filter(p=>c.properties[p]).join('+')+')').join(', '));
     const ns=[];
-    for(const c of ch.filter(c=>c.properties.notify||c.properties.indicate)){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);ns.push(c)}catch(e){log('notif refusée '+c.uuid)}}
+    for(const c of ch.filter(c=>c.properties.notify||c.properties.indicate)){try{c.addEventListener('characteristicvaluechanged',onData);await c.startNotifications();ns.push(c)}catch(e){log('notif refusée '+c.uuid.slice(4,8)+' : '+e.message)}}
+    await sleep(600);
     if(ns.length)for(const c of ch.filter(c=>c.properties.write||c.properties.writeWithoutResponse).sort((a,b)=>ns.includes(a)-ns.includes(b))){
-      wch=c;try{const r=await cmd('ATI',2500);if(r!==null){log('port trouvé : '+c.uuid);return}}catch(e){log(e.message)}
+      const ways=[];if(c.properties.write)ways.push(['avec accusé',d=>c.writeValueWithResponse(d)]);if(c.properties.writeWithoutResponse)ways.push(['sans accusé',d=>c.writeValueWithoutResponse(d)]);
+      for(const [n,send] of ways){link.send=send;log('essai '+c.uuid.slice(4,8)+' '+n);if(await probe()){log('canal trouvé');return true}}
     }
     for(const c of ns){c.removeEventListener('characteristicvaluechanged',onData);try{await c.stopNotifications()}catch{}}
   }
-  throw new Error('Boîtier connecté, mais aucun canal ELM327 ne répond.');
+  return false;
+}
+function bleLink(dev){
+  dev.ongattserverdisconnected=()=>{log('déconnecté');settle(null)};
+  return{close:async()=>dev.gatt.disconnect(),open:async()=>{
+    for(let i=0;i<2;i++){
+      if(i){log('nouvel essai');dev.gatt.disconnect();await sleep(1500)}
+      if(await findPort(await dev.gatt.connect()))return;
+    }
+    throw new Error("Le boîtier est connecté, mais ne répond pas. Essaie « Bluetooth classique ».");
+  }};
+}
+function sppLink(port){
+  let reader=null,loop=null;
+  const L={close:async()=>{try{await reader?.cancel()}catch{}try{await loop}catch{}try{await port.close()}catch{}reader=null},open:async()=>{
+    await port.open({baudRate:38400});log('port série ouvert');
+    loop=(async()=>{const dec=new TextDecoder('latin1');reader=port.readable.getReader();
+      try{for(;;){const{value,done}=await reader.read();if(done)break;feed(dec.decode(value))}}catch(e){log('lecture : '+e.message)}finally{reader.releaseLock();settle(null)}})();
+    L.send=async d=>{const w=port.writable.getWriter();try{await w.write(d)}finally{w.releaseLock()}};
+    await sleep(400);
+    if(!await probe())throw new Error('Le boîtier ne répond pas en Bluetooth classique.');
+  }};
+  return L;
 }
 function parse(r){
   const m=/410C([0-9A-F]{4})(?:04([0-9A-F]{2}))?/.exec((r||'').toUpperCase().replace(/\s/g,''));
@@ -250,10 +278,8 @@ function parse(r){
 }
 async function openLink(id){
   status('Connexion…');
-  const server=await dev.gatt.connect();
+  await link.open();
   if(id!==session)return;
-  await findPort(server);
-  await cmd('ATZ',4000);await sleep(300);
   for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT2','ATSP0'])await cmd(c);
   status('Recherche du calculateur…');
   const r=await cmd('0100',15000);
@@ -279,27 +305,34 @@ async function run(id){
     const t=performance.now();
     try{await openLink(id);return}catch(e){
       if(id!==session)return;
-      log('erreur : '+e.message);try{dev.gatt.disconnect()}catch{}
+      log('erreur : '+e.message);try{await link.close()}catch{}
       const was=mode==='live';if(performance.now()-t>30000)tries=0;
       if(was&&tries++<5){status('Reconnexion…');await sleep(1500);continue}
       disconnect();msg(e.message+' Le détail est dans « Diagnostic Bluetooth ».');return;
     }
   }
 }
-function disconnect(){session++;try{dev?.gatt.disconnect()}catch{}mode='demo';status('Mode démo');ui()}
+function disconnect(){session++;link?.close().catch(()=>{});mode='demo';status('Mode démo');ui()}
+function begin(l){link=l;if(session%2===1)session++;const id=++session;ui();run(id)}
+const framed=()=>window.top!==window.self&&(msg("Ici, dans Claude, le Bluetooth est bloqué : seule la démo fonctionne. Pour la voiture, ouvre ta copie hébergée en https."),true);
 async function connect(){
-  if(dev&&session%2===1&&$('ble').dataset.on){disconnect();return}
-  if(window.top!==window.self){msg("Ici, dans Claude, le Bluetooth est bloqué : seule la démo fonctionne. Pour la voiture, ouvre ta copie hébergée en https.");return}
+  if(session%2===1){disconnect();return}
+  if(framed())return;
   if(!navigator.bluetooth){msg(window.isSecureContext?"Ce navigateur ne gère pas le Bluetooth web. Utilise Chrome sur Android, ou Bluefy sur iPhone.":"Le Bluetooth web exige une adresse en https.");return}
   msg('');startSound();
   const extra=S.uuid.trim().toLowerCase(),opt=[...SERVICES];
   if(extra)opt.unshift(/^[0-9a-f]{4}$/.test(extra)?U16(extra):extra);
-  try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:opt})}
+  let dev;try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:opt})}
   catch(e){log(e.message);if(e.name!=='NotFoundError')msg('Bluetooth : '+e.message);return}
-  log('boîtier : '+(dev.name||'sans nom'));
-  dev.ongattserverdisconnected=()=>{log('déconnecté');if(pend){const p=pend;pend=null;p(null)}};
-  if(session%2===1)session++;
-  const id=++session;ui();run(id);
+  log('boîtier : '+(dev.name||'sans nom'));begin(bleLink(dev));
+}
+async function connectSpp(){
+  if(framed())return;
+  if(!navigator.serial){msg("Cette méthode demande une version récente de Chrome sur Android. Mets Chrome à jour, puis réessaie.");return}
+  msg('');startSound();
+  let port;try{port=await navigator.serial.requestPort()}
+  catch(e){log(e.message);msg(e.name==='NotFoundError'?"Aucun boîtier choisi. S'il n'est pas dans la liste, associe d'abord NORAUTO BT36044 dans les réglages Bluetooth du téléphone.":'Bluetooth : '+e.message);return}
+  log('Bluetooth classique choisi');begin(sppLink(port));
 }
 
 /* ---------- Interface ---------- */
@@ -308,7 +341,7 @@ function startSound(){if(!A)buildAudio();A.ctx.resume();running=true;keepAwake()
 function ui(){
   const linked=session%2===1;
   $('start').hidden=running;$('pedal').hidden=!running||linked;$('stop').disabled=!running;
-  $('ble').dataset.on=linked?'1':'';$('ble').textContent=linked?"Déconnecter l'OBD2":"Connecter l'OBD2";
+  $('spp').hidden=linked;$('ble').textContent=linked?"Déconnecter l'OBD2":"Connecter l'OBD2";
   for(const b of $('engines').children)b.setAttribute('aria-pressed',b.dataset.id===E.id);
   $('o-vol').textContent=S.vol+' %';$('o-idle').textContent=S.idle+' tr/min';$('o-red').textContent=S.red+' tr/min';
 }
@@ -316,7 +349,7 @@ $('engines').innerHTML=ENG.map(e=>`<button data-id="${e.id}"><b>${e.name}</b>${e
 $('engines').onclick=e=>{const b=e.target.closest('button');if(!b)return;E=ENG.find(x=>x.id===b.dataset.id);S.eng=E.id;save();dial();loadEngine();ui()};
 $('start').onclick=startSound;
 $('stop').onclick=()=>{running=false;pedal=false;wake?.release().catch(()=>{});ui()};
-$('ble').onclick=connect;
+$('ble').onclick=connect;$('spp').onclick=connectSpp;
 const press=on=>{pedal=on;$('pedal').classList.toggle('on',on)};
 $('pedal').onpointerdown=e=>{try{$('pedal').setPointerCapture(e.pointerId)}catch{}press(true)};
 for(const x of['pointerup','pointercancel','lostpointercapture','blur'])$('pedal').addEventListener(x,()=>press(false));
@@ -327,7 +360,7 @@ $('pops').checked=S.pops;$('pops').onchange=()=>{S.pops=$('pops').checked;save()
 $('uuid').value=S.uuid;$('uuid').oninput=()=>{S.uuid=$('uuid').value;save()};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(logs.join('\n'));$('copy').textContent='Copié'}catch{$('copy').textContent='Copie refusée'}setTimeout(()=>$('copy').textContent='Copier le journal',1500)};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running){keepAwake();A?.ctx.resume()}});
-dial();ui();log('prêt');setInterval(tick,30);
+dial();ui();log('prêt, version 2');setInterval(tick,30);
 }
 </script>
 </body>
