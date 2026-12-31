@@ -33,7 +33,7 @@ nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:12
 nav button{background:none;color:#fff;font-weight:700;min-height:44px}
 nav button[aria-selected=true]{background:#fff;color:var(--ink)}
 #alert{margin:0 0 12px;padding:12px 14px;background:var(--yel);color:var(--ink);border-radius:10px;font-weight:700}
-#leds{position:sticky;top:8px;z-index:2;display:grid;grid-template-columns:repeat(10,1fr);gap:6px;background:var(--ink);border-radius:12px;padding:10px 12px}
+#leds{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;background:var(--ink);border-radius:12px;padding:10px 12px}
 #leds i{height:22px;border-radius:5px;background:#3b3532}
 #leds i.on{background:var(--c)}
 #leds.go i{background:#fff;animation:fl .36s steps(1) infinite}
@@ -338,10 +338,21 @@ async function openLink(id){
   status('Connexion…');
   await link.open();
   if(id!==session)return;
-  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT2','ATSP0'])await cmd(c);
+  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATST96'])await cmd(c);
   status('Recherche du calculateur…');
-  const r=await cmd('0100',15000);
-  if(!/41\s*00/.test(r||''))throw new Error("Le boîtier répond, mais pas la voiture. Mets le contact, puis réessaie.");
+  /* recherche auto, puis chaque protocole OBD un par un ; celui qui marche est mémorisé */
+  const volt=parseFloat((/(\d+\.\d+)/.exec(await cmd('ATRV')||'')||[])[1]);
+  const plan=[...new Set([S.proto,'0','6','5','4','3','7','8','9','0'].filter(Boolean))];
+  let r=null,ok=false;
+  for(let i=0;i<plan.length&&!ok;i++){
+    status(`Recherche de la voiture, ${i+1}/${plan.length}`);
+    await cmd('ATSP'+plan[i]);r=await cmd('0100',15000);
+    if(id!==session)return;
+    ok=/41\s*00/.test(r||'');if(!ok)await sleep(300);
+  }
+  if(!ok)throw new Error(volt>=13.2?`Moteur allumé (${fr(volt,1)} V), mais la voiture ne répond sur aucun protocole. Envoie-moi le journal.`:`La voiture ne répond pas${volt?` (batterie à ${fr(volt,1)} V, moteur sans doute éteint)`:''}. Démarre le moteur, attends 10 secondes, puis réessaie.`);
+  const pn=/([1-9A-C])\s*$/i.exec(await cmd('ATDPN')||'');if(pn){S.proto=pn[1].toUpperCase();save()}
+  await cmd('ATST32');await cmd('ATAT2');
   let q=null;for(const c of ['010C041','010C04','010C1','010C']){const p=parse(await cmd(c,2500));if(p&&(p.load!==null||!c.startsWith('010C04'))){q=c;break}}
   if(!q)throw new Error('La voiture ne donne pas son régime moteur.');
   log('lecture avec '+q);
@@ -541,7 +552,7 @@ for(const i of['pops','shiftOn','beep','rec']){$(i).checked=S[i];$(i).onchange=(
 $('uuid').value=S.uuid;$('uuid').oninput=()=>{S.uuid=$('uuid').value;save()};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(logs.join('\n'));$('copy').textContent='Copié'}catch{$('copy').textContent='Copie refusée'}setTimeout(()=>$('copy').textContent='Copier le journal',1500)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)keepTrip();else if(running||session%2===1){keepAwake();A?.ctx.resume()}});
-dial();ui();view('son');log('prêt, version 3');setInterval(tick,30);
+dial();ui();view('son');log('prêt, version 4');setInterval(tick,30);
 }
 </script>
 </body>
